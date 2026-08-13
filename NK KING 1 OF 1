@@ -1,0 +1,514 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local Players = game:GetService("Players")
+
+-- Prevent duplicate UI instances
+if CoreGui:FindFirstChild("PrimePremium_Gui") then
+    CoreGui.PrimePremium_Gui:Destroy()
+end
+
+local COLORS = {
+    Background = Color3.fromRGB(14, 14, 18),
+    BorderGlow = Color3.fromRGB(100, 150, 255),
+    Text = Color3.fromRGB(255, 255, 255),
+    SubText = Color3.fromRGB(190, 195, 210),
+    ToggleOff = Color3.fromRGB(235, 60, 60),
+    ToggleOn = Color3.fromRGB(50, 230, 100),
+    ButtonBg = Color3.fromRGB(24, 24, 32),
+    InputBg = Color3.fromRGB(18, 18, 24),
+    ApplyBg = Color3.fromRGB(45, 115, 255),
+    Discord = Color3.fromRGB(88, 101, 242)
+}
+
+local CONFIG_FILE = "Prime1OF1_Settings.json"
+
+local state = {
+    Enabled = false,
+    TargetName = "",
+    TargetRarity = ""
+}
+
+-- Simple config load/save
+local function saveSettings()
+    if writefile and HttpService then
+        pcall(function()
+            writefile(CONFIG_FILE, HttpService:JSONEncode(state))
+        end)
+    end
+end
+
+local function loadSettings()
+    if isfile and isfile(CONFIG_FILE) and readfile and HttpService then
+        pcall(function()
+            local decoded = HttpService:JSONDecode(readfile(CONFIG_FILE))
+            if decoded then
+                if decoded.Enabled ~= nil then state.Enabled = decoded.Enabled end
+                if decoded.TargetName ~= nil then state.TargetName = tostring(decoded.TargetName) end
+                if decoded.TargetRarity ~= nil then state.TargetRarity = tostring(decoded.TargetRarity) end
+            end
+        end)
+    end
+end
+
+loadSettings()
+
+local BrainrotCard = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("BrainrotCard"))
+local OverheadController = require(ReplicatedStorage:WaitForChild("Controllers"):WaitForChild("AnimalOverheadController"))
+local localPlayer = Players.LocalPlayer
+
+local tweenFast = TweenInfo.new(0.15, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local tweenOpen = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+local tweenClose = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+-- Check filter requirements against item data or visual instances
+local function matchesFilter(target)
+    if not state.Enabled then return false end
+    
+    local nameStr, rarityStr = "", ""
+    
+    if type(target) == "table" then
+        nameStr = string.lower(tostring(target.name or target.Name or target.petName or target.PetName or target.Brainrot or target.brainrot or target.DisplayName or ""))
+        rarityStr = string.lower(tostring(target.rarity or target.Rarity or target.tier or target.Tier or ""))
+    elseif typeof(target) == "Instance" then
+        local scope = target
+        if string.find(string.lower(target.Name), "banner") or string.find(string.lower(target.Name), "1of1") then
+            scope = target.Parent or target
+        end
+        
+        nameStr = string.lower(scope.Name)
+        for _, desc in ipairs(scope:GetDescendants()) do
+            if desc:IsA("TextLabel") and desc.Visible then
+                local txt = string.lower(desc.Text)
+                if string.find(txt, "secret") or string.find(txt, "mythic") or string.find(txt, "god") or string.find(txt, "common") or string.find(txt, "rare") or string.find(txt, "legendary") then
+                    rarityStr = rarityStr .. " " .. txt
+                else
+                    nameStr = nameStr .. " " .. txt
+                end
+            end
+        end
+    end
+    
+    if state.TargetName ~= "" and not string.find(nameStr, string.lower(state.TargetName)) then
+        return false
+    end
+    
+    if state.TargetRarity ~= "" and not string.find(rarityStr, string.lower(state.TargetRarity)) then
+        return false
+    end
+    
+    return true
+end
+
+-- Force ZIndex layering and prevent the game from dulling the card's theme background
+local function fixVisualLayering(container)
+    if not container then return end
+    
+    if container:IsA("ImageLabel") or container:IsA("ImageButton") or container:IsA("Frame") then
+        container.BackgroundTransparency = 0
+        if container:IsA("ImageLabel") or container:IsA("ImageButton") then
+            container.ImageTransparency = 0
+        end
+    end
+    
+    for _, desc in ipairs(container:GetDescendants()) do
+        local nameLower = string.lower(desc.Name)
+        
+        if string.find(nameLower, "banner") or string.find(nameLower, "1of1") or string.find(nameLower, "oneofone") then
+            if desc:IsA("GuiObject") then
+                desc.ZIndex = 100
+                if desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+                    desc.ImageColor3 = Color3.fromRGB(255, 255, 255)
+                    desc.ImageTransparency = 0
+                elseif desc:IsA("TextLabel") then
+                    desc.TextColor3 = Color3.fromRGB(255, 255, 255)
+                    desc.TextTransparency = 0
+                    desc.ZIndex = 101
+                end
+            end
+            for _, child in ipairs(desc:GetDescendants()) do
+                if child:IsA("GuiObject") then
+                    child.ZIndex = 100
+                    if child:IsA("TextLabel") then
+                        child.TextColor3 = Color3.fromRGB(255, 255, 255)
+                        child.TextTransparency = 0
+                        child.ZIndex = 101
+                    end
+                end
+            end
+        elseif desc:IsA("TextLabel") and desc.Visible then
+            local txt = string.lower(desc.Text)
+            if txt ~= "1 of 1" and not string.find(txt, "%$") and not string.find(txt, "ready") then
+                desc.ZIndex = 10
+                local pos = desc.Position
+                if pos.Y.Offset > 10 then
+                    desc.Position = UDim2.new(pos.X.Scale, pos.X.Offset, pos.Y.Scale, math.min(pos.Y.Offset, 4))
+                end
+                
+                if desc.Parent and desc.Parent:FindFirstChildOfClass("UIListLayout") then
+                    desc.Parent:FindFirstChildOfClass("UIListLayout").Padding = UDim.new(0, -3)
+                end
+            end
+        end
+    end
+end
+
+-- Hook 1: ObserveOneOfOne (Data layer)
+local oldObserve
+oldObserve = hookfunction(BrainrotCard.ObserveOneOfOne, function(record, callback)
+    return oldObserve(record, function(originalValue)
+        if not state.Enabled then return callback(originalValue) end
+        
+        if type(record) == "table" then
+            local owner = record.ownerId or record.OwnerId or record.player or record.Player
+            if owner and owner ~= localPlayer.UserId and owner ~= localPlayer then
+                return callback(false)
+            end
+            if not matchesFilter(record) then return callback(originalValue) end
+        end
+        
+        callback(true)
+    end)
+end)
+
+-- Hook 2: ApplyOneOfOne (Visual layer)
+local originalApplyOneOfOne
+originalApplyOneOfOne = hookfunction(BrainrotCard.ApplyOneOfOne, function(frame, value)
+    if not state.Enabled then return originalApplyOneOfOne(frame, value) end
+    
+    local result = originalApplyOneOfOne(frame, value)
+    
+    task.spawn(function()
+        local elapsed = 0
+        while (not frame.Parent or frame.AbsolutePosition.X == 0) and elapsed < 1 do
+            task.wait(0.05)
+            elapsed = elapsed + 0.05
+        end
+        
+        if not frame.Parent or frame.AbsolutePosition.X == 0 then return end
+        
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        
+        local screenCenter = cam.ViewportSize.X / 2
+        local cardCenter = frame.AbsolutePosition.X + (frame.AbsoluteSize.X / 2)
+        
+        if cardCenter < screenCenter and matchesFilter(frame) then
+            originalApplyOneOfOne(frame, true)
+            fixVisualLayering(frame)
+        else
+            originalApplyOneOfOne(frame, false)
+        end
+    end)
+    
+    return result
+end)
+
+-- Overhead billboards hook
+local originalPopulate
+originalPopulate = hookfunction(OverheadController.Populate, function(self, data)
+    originalPopulate(self, data)
+    if state.Enabled and data.Overhead then
+        local banner = data.Overhead:FindFirstChild("1OF1Banner")
+        if banner then 
+            local match = matchesFilter(data) or matchesFilter(data.Overhead)
+            banner.Visible = match
+            if match then fixVisualLayering(data.Overhead) end
+        end
+    end
+end)
+
+Workspace.DescendantAdded:Connect(function(inst)
+    if state.Enabled and inst.Name == "1OF1Banner" then
+        task.wait(0.1)
+        local match = matchesFilter(inst)
+        inst.Visible = match
+        if match then fixVisualLayering(inst.Parent) end
+    end
+end)
+
+local function refreshAllBanners()
+    for _, inst in ipairs(Workspace:GetDescendants()) do
+        if inst.Name == "1OF1Banner" then
+            if not state.Enabled then
+                inst.Visible = false
+            else
+                local match = matchesFilter(inst)
+                inst.Visible = match
+                if match then fixVisualLayering(inst.Parent) end
+            end
+        end
+    end
+end
+
+-- Build GUI
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "PrimePremium_Gui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+-- MainFrame resized slightly taller and centered for mobile thumb accessibility
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 300, 0, 320)
+MainFrame.Position = UDim2.new(0.5, -150, 0.5, -160) -- Center of screen (Mobile Safe)
+MainFrame.BackgroundColor3 = COLORS.Background
+MainFrame.BackgroundTransparency = 0.1
+MainFrame.BorderSizePixel = 0
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
+
+local UIStroke = Instance.new("UIStroke", MainFrame)
+UIStroke.Thickness = 2
+UIStroke.Color = COLORS.BorderGlow
+UIStroke.Transparency = 0.2
+
+local TitleLabel = Instance.new("TextLabel", MainFrame)
+TitleLabel.Size = UDim2.new(1, -40, 0, 40)
+TitleLabel.Position = UDim2.new(0, 15, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "PRIME 1 OF 1"
+TitleLabel.TextColor3 = COLORS.Text
+TitleLabel.Font = Enum.Font.GothamBlack
+TitleLabel.TextSize = 16
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Minimize button (Turns UI into Draggable Floating Button)
+local MinimizeButton = Instance.new("TextButton", MainFrame)
+MinimizeButton.Size = UDim2.new(0, 40, 0, 40)
+MinimizeButton.Position = UDim2.new(1, -45, 0, 0)
+MinimizeButton.BackgroundTransparency = 1
+MinimizeButton.Text = "-"
+MinimizeButton.TextColor3 = COLORS.Text
+MinimizeButton.Font = Enum.Font.GothamBold
+MinimizeButton.TextSize = 28
+
+local ContentFrame = Instance.new("Frame", MainFrame)
+ContentFrame.Size = UDim2.new(1, -30, 0, 45)
+ContentFrame.Position = UDim2.new(0, 15, 0, 45)
+ContentFrame.BackgroundTransparency = 1
+
+local CombinedButton = Instance.new("TextButton", ContentFrame)
+CombinedButton.Size = UDim2.new(1, 0, 1, 0)
+CombinedButton.BackgroundColor3 = COLORS.ButtonBg
+CombinedButton.Text = ""
+CombinedButton.AutoButtonColor = false
+Instance.new("UICorner", CombinedButton).CornerRadius = UDim.new(0, 8)
+
+local ButtonStroke = Instance.new("UIStroke", CombinedButton)
+ButtonStroke.Thickness = 1.5
+ButtonStroke.Color = Color3.fromRGB(70, 75, 90)
+
+local FunctionLabel = Instance.new("TextLabel", CombinedButton)
+FunctionLabel.Size = UDim2.new(0.6, 0, 1, 0)
+FunctionLabel.Position = UDim2.new(0, 12, 0, 0)
+FunctionLabel.BackgroundTransparency = 1
+FunctionLabel.Text = "Fake Banner (Tap/Key P)"
+FunctionLabel.TextColor3 = COLORS.Text
+FunctionLabel.Font = Enum.Font.GothamBold
+FunctionLabel.TextSize = 13
+FunctionLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local StatusBox = Instance.new("Frame", CombinedButton)
+StatusBox.Size = UDim2.new(0, 55, 0, 28)
+StatusBox.Position = UDim2.new(1, -67, 0.5, -14)
+StatusBox.BackgroundColor3 = state.Enabled and COLORS.ToggleOn or COLORS.ToggleOff
+Instance.new("UICorner", StatusBox).CornerRadius = UDim.new(0, 6)
+
+local StatusLabel = Instance.new("TextLabel", StatusBox)
+StatusLabel.Size = UDim2.new(1, 0, 1, 0)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = state.Enabled and "ON" or "OFF"
+StatusLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+StatusLabel.Font = Enum.Font.GothamBlack
+StatusLabel.TextSize = 12
+
+-- Mobile friendly inputs (Height increased to 38px for easier tapping)
+local NameInput = Instance.new("TextBox", MainFrame)
+NameInput.Size = UDim2.new(1, -30, 0, 38)
+NameInput.Position = UDim2.new(0, 15, 0, 100)
+NameInput.BackgroundColor3 = COLORS.InputBg
+NameInput.TextColor3 = COLORS.Text
+NameInput.PlaceholderText = "Filter by Brainrot Name..."
+NameInput.PlaceholderColor3 = COLORS.SubText
+NameInput.Font = Enum.Font.GothamBold
+NameInput.TextSize = 13
+NameInput.Text = state.TargetName
+NameInput.ClearTextOnFocus = false
+Instance.new("UICorner", NameInput).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", NameInput).Color = Color3.fromRGB(70, 75, 90)
+
+local RarityInput = Instance.new("TextBox", MainFrame)
+RarityInput.Size = UDim2.new(1, -30, 0, 38)
+RarityInput.Position = UDim2.new(0, 15, 0, 146)
+RarityInput.BackgroundColor3 = COLORS.InputBg
+RarityInput.TextColor3 = COLORS.Text
+RarityInput.PlaceholderText = "Filter by Rarity (Secret, Mythic)..."
+RarityInput.PlaceholderColor3 = COLORS.SubText
+RarityInput.Font = Enum.Font.GothamBold
+RarityInput.TextSize = 13
+RarityInput.Text = state.TargetRarity
+RarityInput.ClearTextOnFocus = false
+Instance.new("UICorner", RarityInput).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", RarityInput).Color = Color3.fromRGB(70, 75, 90)
+
+local ApplyButton = Instance.new("TextButton", MainFrame)
+ApplyButton.Size = UDim2.new(1, -30, 0, 38)
+ApplyButton.Position = UDim2.new(0, 15, 0, 192)
+ApplyButton.BackgroundColor3 = COLORS.ApplyBg
+ApplyButton.Text = "APPLY FILTERS"
+ApplyButton.TextColor3 = COLORS.Text
+ApplyButton.Font = Enum.Font.GothamBlack
+ApplyButton.TextSize = 13
+Instance.new("UICorner", ApplyButton).CornerRadius = UDim.new(0, 8)
+
+local DiscordButton = Instance.new("TextButton", MainFrame)
+DiscordButton.Size = UDim2.new(1, -30, 0, 38)
+DiscordButton.Position = UDim2.new(0, 15, 0, 238)
+DiscordButton.BackgroundColor3 = COLORS.ButtonBg
+DiscordButton.Text = "PRIME DISCORD SERVER"
+DiscordButton.TextColor3 = COLORS.Discord
+DiscordButton.Font = Enum.Font.GothamBlack
+DiscordButton.TextSize = 12
+Instance.new("UICorner", DiscordButton).CornerRadius = UDim.new(0, 8)
+
+local DiscordStroke = Instance.new("UIStroke", DiscordButton)
+DiscordStroke.Thickness = 1.5
+DiscordStroke.Color = COLORS.Discord
+DiscordStroke.Transparency = 0.2
+
+local AuthorLabel = Instance.new("TextLabel", MainFrame)
+AuthorLabel.Size = UDim2.new(1, 0, 0, 20)
+AuthorLabel.Position = UDim2.new(0, 0, 1, -25)
+AuthorLabel.Text = "POWERED BY PRIME"
+AuthorLabel.TextColor3 = COLORS.SubText
+AuthorLabel.BackgroundTransparency = 1
+AuthorLabel.Font = Enum.Font.GothamBold
+AuthorLabel.TextSize = 11
+
+-- Mobile Draggable Minimized Button (Slightly larger: 55x55)
+local OpenButton = Instance.new("TextButton", ScreenGui)
+OpenButton.Size = UDim2.new(0, 55, 0, 55)
+OpenButton.Position = UDim2.new(0, 20, 0.5, -27) -- Placed safely on the left side
+OpenButton.BackgroundColor3 = COLORS.Background
+OpenButton.Text = "P"
+OpenButton.TextColor3 = COLORS.Text
+OpenButton.Font = Enum.Font.GothamBlack
+OpenButton.TextSize = 24
+OpenButton.Visible = false
+Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(0, 14)
+
+local OpenStroke = Instance.new("UIStroke", OpenButton)
+OpenStroke.Thickness = 2
+OpenStroke.Color = COLORS.BorderGlow
+OpenStroke.Transparency = 0.2
+
+-- UI Interactions
+local function bounce(elem, scale)
+    local orig = elem.Size
+    local target = UDim2.new(orig.X.Scale, orig.X.Offset + scale, orig.Y.Scale, orig.Y.Offset + scale)
+    TweenService:Create(elem, tweenFast, {Size = target}):Play()
+    task.wait(0.15)
+    TweenService:Create(elem, tweenFast, {Size = orig}):Play()
+end
+
+CombinedButton.MouseButton1Click:Connect(function()
+    state.Enabled = not state.Enabled
+    StatusLabel.Text = state.Enabled and "ON" or "OFF"
+    TweenService:Create(StatusBox, tweenFast, {BackgroundColor3 = state.Enabled and COLORS.ToggleOn or COLORS.ToggleOff}):Play()
+    bounce(StatusBox, 4)
+    saveSettings()
+    refreshAllBanners()
+end)
+
+CombinedButton.MouseEnter:Connect(function()
+    TweenService:Create(CombinedButton, tweenFast, {BackgroundColor3 = Color3.fromRGB(32, 32, 44)}):Play()
+    TweenService:Create(ButtonStroke, tweenFast, {Color = COLORS.BorderGlow}):Play()
+end)
+
+CombinedButton.MouseLeave:Connect(function()
+    TweenService:Create(CombinedButton, tweenFast, {BackgroundColor3 = COLORS.ButtonBg}):Play()
+    TweenService:Create(ButtonStroke, tweenFast, {Color = Color3.fromRGB(70, 75, 90)}):Play()
+end)
+
+ApplyButton.MouseButton1Click:Connect(function()
+    state.TargetName = NameInput.Text
+    state.TargetRarity = RarityInput.Text
+    bounce(ApplyButton, 6)
+    ApplyButton.Text = "FILTERS APPLIED!"
+    TweenService:Create(ApplyButton, tweenFast, {BackgroundColor3 = COLORS.ToggleOn}):Play()
+    saveSettings()
+    refreshAllBanners()
+    task.wait(1.2)
+    ApplyButton.Text = "APPLY FILTERS"
+    TweenService:Create(ApplyButton, tweenFast, {BackgroundColor3 = COLORS.ApplyBg}):Play()
+end)
+
+DiscordButton.MouseButton1Click:Connect(function()
+    if setclipboard then setclipboard("https://discord.gg/u3qXVpcYgK") end
+    bounce(DiscordButton, 4)
+    DiscordButton.Text = "COPIED TO CLIPBOARD!"
+    task.wait(2)
+    DiscordButton.Text = "PRIME DISCORD SERVER"
+end)
+
+MinimizeButton.MouseButton1Click:Connect(function()
+    TweenService:Create(MainFrame, tweenClose, {Size = UDim2.new(0, 0, 0, 0)}):Play()
+    task.wait(0.2)
+    MainFrame.Visible = false
+    MainFrame.Size = UDim2.new(0, 300, 0, 320)
+    OpenButton.Size = UDim2.new(0, 0, 0, 0)
+    OpenButton.Visible = true
+    TweenService:Create(OpenButton, tweenOpen, {Size = UDim2.new(0, 55, 0, 55)}):Play()
+end)
+
+OpenButton.MouseButton1Click:Connect(function()
+    TweenService:Create(OpenButton, tweenClose, {Size = UDim2.new(0, 0, 0, 0)}):Play()
+    task.wait(0.15)
+    OpenButton.Visible = false
+    MainFrame.Size = UDim2.new(0, 0, 0, 0)
+    MainFrame.Visible = true
+    TweenService:Create(MainFrame, tweenOpen, {Size = UDim2.new(0, 300, 0, 320)}):Play()
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or UserInputService:GetFocusedTextBox() then return end
+    if input.KeyCode == Enum.KeyCode.P then
+        if MainFrame.Visible or OpenButton.Visible then
+            MainFrame.Visible = false
+            OpenButton.Visible = false
+        else
+            MainFrame.Size = UDim2.new(0, 0, 0, 0)
+            MainFrame.Visible = true
+            TweenService:Create(MainFrame, tweenOpen, {Size = UDim2.new(0, 300, 0, 320)}):Play()
+        end
+    end
+end)
+
+-- Apply filters automatically on startup
+task.spawn(function()
+    task.wait(0.5)
+    if state.Enabled or state.TargetName ~= "" or state.TargetRarity ~= "" then
+        refreshAllBanners()
+    end
+end)
+
+-- Ambient glow loop
+task.spawn(function()
+    while true do
+        TweenService:Create(UIStroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine), {Transparency = 0.5}):Play()
+        TweenService:Create(OpenStroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine), {Transparency = 0.5}):Play()
+        task.wait(1.5)
+        TweenService:Create(UIStroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine), {Transparency = 0.1}):Play()
+        TweenService:Create(OpenStroke, TweenInfo.new(1.5, Enum.EasingStyle.Sine), {Transparency = 0.1}):Play()
+        task.wait(1.5)
+    end
+end)
+
+-- Enable Optimized Mobile & PC Dragging
+local function setupDragging(frame)
+    local dragging, dragInput, dragStart, start
